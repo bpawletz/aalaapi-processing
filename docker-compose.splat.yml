@@ -1,0 +1,74 @@
+# Consolidated 3DGS Splat overlay for the WebODM Docker Compose stack (-p webodm)
+# Zero-Risk Consolidations:
+#   - Reuses WebODM's existing `broker` (valkey/valkey) on Redis DB /1 (no duplicate Redis)
+#   - Uses STORAGE_BACKEND=local on shared volume `splat_storage` (no MinIO container)
+#   - Keeps `splat-worker` on its own independent CUDA image (zero version coupling with nodeodx)
+
+services:
+  splat-api:
+    build:
+      context: ${SPLAT_CONTEXT_DIR:-./splat}/api
+      dockerfile: Dockerfile
+    ports:
+      - "${SPLAT_API_PORT:-8100}:8000"
+    environment:
+      API_KEY: ${SPLAT_API_KEY:-change-me-local-dev-key}
+      WEBHOOK_SECRET: ${SPLAT_WEBHOOK_SECRET:-change-me-webhook-secret}
+      DATABASE_URL: sqlite+aiosqlite:////data/splat.db
+      REDIS_URL: redis://broker:6379/1
+      STORAGE_BACKEND: local
+      LOCAL_STORAGE_DIR: /data/storage
+      VIEWER_BASE_URL: http://localhost:${SPLAT_WEB_PORT:-3100}
+      CORS_ORIGINS: http://localhost:${SPLAT_WEB_PORT:-3100},http://127.0.0.1:${SPLAT_WEB_PORT:-3100},http://127.0.0.1:8765,http://localhost:8765
+      DEFAULT_VRAM_PROFILE: ${DEFAULT_VRAM_PROFILE:-standard_8gb}
+      TRAINER_BACKEND: ${TRAINER_BACKEND:-gsplat}
+    volumes:
+      - splat_api_data:/data
+      - splat_storage:/data/storage
+    depends_on:
+      - broker
+
+  splat-web:
+    build:
+      context: ${SPLAT_CONTEXT_DIR:-./splat}/web
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: http://localhost:${SPLAT_API_PORT:-8100}
+    ports:
+      - "${SPLAT_WEB_PORT:-3100}:80"
+    depends_on:
+      - splat-api
+
+  splat-worker:
+    build:
+      context: ${SPLAT_CONTEXT_DIR:-./splat}/worker
+      dockerfile: Dockerfile.gpu
+    environment:
+      API_KEY: ${SPLAT_API_KEY:-change-me-local-dev-key}
+      API_BASE_URL: http://splat-api:8000
+      REDIS_URL: redis://broker:6379/1
+      STORAGE_BACKEND: local
+      LOCAL_STORAGE_DIR: /data/storage
+      TRAINER_BACKEND: ${TRAINER_BACKEND:-gsplat}
+      DEFAULT_VRAM_PROFILE: ${DEFAULT_VRAM_PROFILE:-standard_8gb}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    shm_size: "4gb"
+    volumes:
+      - splat_storage:/data/storage
+      - splat_torch_cache:/root/.cache/torch_extensions
+    depends_on:
+      - broker
+      - splat-api
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  splat_api_data:
+  splat_storage:
+  splat_torch_cache:

@@ -1,0 +1,33 @@
+# GPU Worker overlay — requires NVIDIA Container Toolkit on the host.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
+
+services:
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile.gpu
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      API_BASE_URL: http://api:8000
+      TRAINER_BACKEND: ${TRAINER_BACKEND:-gsplat}
+      DEFAULT_VRAM_PROFILE: ${DEFAULT_VRAM_PROFILE:-standard_8gb}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    shm_size: "4gb"
+    depends_on:
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      api:
+        condition: service_started
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

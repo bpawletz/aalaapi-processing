@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+*.db
+*.sqlite3
+
+# Node / Web
+node_modules/
+web/dist/
+sdk/dist/
+
+# Secrets & local data
+.env
+data/
+tmp/
+*.ply
+*.spz
+*.splat
+*.zip

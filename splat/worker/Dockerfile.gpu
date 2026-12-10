@@ -1,0 +1,66 @@
+# Multi-stage NVIDIA CUDA GPU Worker for Aalaapi-Sky Splat Service
+# Includes: COLMAP (CUDA SIFT), GLOMAP (Global SfM), PyTorch + gsplat (Apache-2.0), Niantic spz (MIT)
+
+FROM nvidia/cuda:12.4.1-devel-ubuntu22.04 AS base
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    TORCH_CUDA_ARCH_LIST="7.5;8.0;8.6;8.9;9.0"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.11 python3.11-dev python3-pip \
+    git cmake ninja-build build-essential pkg-config \
+    libboost-program-options-dev libboost-filesystem-dev libboost-graph-dev libboost-system-dev \
+    libeigen3-dev libflann-dev libfreeimage-dev libmetis-dev libgoogle-glog-dev \
+    libgtest-dev libgmock-dev libsqlite3-dev libglew-dev qtbase5-dev libqt5opengl5-dev \
+    libcgal-dev libceres-dev libraw-dev libgl1 libglib2.0-0 zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.11 1 \
+    && update-alternatives --install /usr/bin/python python /usr/bin/python3.11 1
+
+# Build COLMAP with CUDA support
+RUN git clone --depth 1 --branch 3.11.1 https://github.com/colmap/colmap.git /opt/colmap \
+    && cmake -S /opt/colmap -B /opt/colmap/build -GNinja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCUDA_ENABLED=ON \
+        -DGUI_ENABLED=OFF \
+        -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90" \
+    && ninja -C /opt/colmap/build install \
+    && rm -rf /opt/colmap
+
+# Upgrade CMake >= 3.28 required by GLOMAP (placed after COLMAP to preserve COLMAP build cache)
+RUN pip install --no-cache-dir "cmake>=3.28"
+
+# Build GLOMAP (fast global SfM mapper)
+RUN git clone --depth 1 --branch 1.0.0 https://github.com/colmap/glomap.git /opt/glomap \
+    && cmake -S /opt/glomap -B /opt/glomap/build -GNinja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90" \
+    && ninja -C /opt/glomap/build install \
+    && rm -rf /opt/glomap
+
+WORKDIR /app
+
+# Install PyTorch CUDA 12.4 + gsplat (Apache-2.0) + Niantic spz (MIT)
+RUN pip install --upgrade pip \
+    && pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cu124 \
+    && pip install gsplat>=1.4.0 \
+    && pip install git+https://github.com/nianticlabs/spz.git
+
+COPY pyproject.toml .
+RUN pip install .
+
+# Ensure Python zoneinfo has UTC tzdata, clean OpenCV wheel, packaging, and gsplat wheel (without broken triton)
+RUN pip install --no-cache-dir --force-reinstall tzdata opencv-python-headless \
+    && pip install --no-cache-dir packaging \
+    && pip install --no-cache-dir --force-reinstall --no-deps gsplat --find-links https://docs.gsplat.studio/whl/pt25cu124 \
+    && (pip uninstall -y triton || true)
+ENV MAX_JOBS=2
+
+# Copy worker Python code last so source edits rebuild in <1 second without re-running pip
+COPY worker ./worker
+
+# One GPU job at a time per worker container; --pool=solo avoids fork() + CUDA SIGBUS
+CMD ["celery", "-A", "worker.tasks.celery_app", "worker", "-Q", "gpu", "--pool=solo", "--loglevel=info"]

@@ -1,0 +1,6 @@
+# Compose override to expose the GPU-accelerated NodeODM processing node
+# on localhost:3000 for direct connections from Aalaapi-Sky's NodeODM connector.
+services:
+  node-odm:
+    ports:
+      - "${NODEODM_BIND_HOST:-127.0.0.1}:${NODEODM_PORT:-3000}:3000"

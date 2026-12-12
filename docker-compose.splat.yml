@@ -51,6 +51,7 @@ services:
       LOCAL_STORAGE_DIR: /data/storage
       TRAINER_BACKEND: ${TRAINER_BACKEND:-gsplat}
       DEFAULT_VRAM_PROFILE: ${DEFAULT_VRAM_PROFILE:-standard_8gb}
+      WAIT_FOR_NODEODM_URL: ${WAIT_FOR_NODEODM_URL:-http://node-odx-1:3000}
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     shm_size: "4gb"

@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import time
 from typing import Any
 import boto3
 from botocore.client import Config
@@ -26,6 +27,9 @@ S3_ACCESS_KEY = os.getenv("S3_ACCESS_KEY", "minioadmin")
 S3_SECRET_KEY = os.getenv("S3_SECRET_KEY", "minioadmin")
 S3_REGION = os.getenv("S3_REGION", "us-east-1")
 WORK_ROOT = Path(os.getenv("WORKER_WORK_DIR", "/tmp/splat-tasks"))
+WAIT_FOR_NODEODM_URL = os.getenv("WAIT_FOR_NODEODM_URL", "").strip().rstrip("/")
+NODEODM_WAIT_POLL_SECONDS = float(os.getenv("NODEODM_WAIT_POLL_SECONDS", "10"))
+NODEODM_MAX_WAIT_SECONDS = float(os.getenv("NODEODM_MAX_WAIT_SECONDS", "7200"))
 
 celery_app = Celery("splat_worker", broker=REDIS_URL, backend=REDIS_URL)
 celery_app.conf.task_acks_late = True
@@ -139,6 +143,73 @@ class TaskReporter:
             resp.raise_for_status()
 
 
+def _is_nodeodm_busy(nodeodm_url: str, timeout: float = 3.0) -> tuple[bool, str | None]:
+    """Check if a local NodeODM / NodeODX instance has an actively RUNNING (code 20) task.
+
+    Returns (is_busy, active_task_uuid). If NodeODM is unreachable (e.g. standalone -Profile splat),
+    returns (False, None) immediately so standalone 3DGS jobs never stall.
+    """
+    base = (nodeodm_url or "").strip().rstrip("/")
+    if not base:
+        return False, None
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.get(f"{base}/task/list")
+            if resp.status_code != 200:
+                return False, None
+            tasks = resp.json()
+            if not isinstance(tasks, list):
+                return False, None
+            for item in tasks:
+                if not isinstance(item, dict):
+                    continue
+                status_obj = item.get("status")
+                if isinstance(status_obj, dict) and status_obj.get("code") == 20:
+                    return True, str(item.get("uuid") or "")
+                uuid = item.get("uuid")
+                if not uuid:
+                    continue
+                info_resp = client.get(f"{base}/task/{uuid}/info")
+                if info_resp.status_code == 200:
+                    info = info_resp.json()
+                    if isinstance(info, dict) and isinstance(info.get("status"), dict):
+                        if info["status"].get("code") == 20:
+                            return True, str(uuid)
+    except Exception:
+        return False, None
+    return False, None
+
+
+def _wait_for_nodeodm_idle(
+    reporter: "TaskReporter | None",
+    nodeodm_url: str | None = None,
+    poll_interval: float = NODEODM_WAIT_POLL_SECONDS,
+    max_wait_seconds: float = NODEODM_MAX_WAIT_SECONDS,
+) -> float:
+    """Layer 2 GPU Guard: wait politely if NodeODM/NodeODX is actively running a GPU task."""
+    target = (nodeodm_url if nodeodm_url is not None else WAIT_FOR_NODEODM_URL).strip().rstrip("/")
+    if not target:
+        return 0.0
+
+    waited = 0.0
+    announced = False
+    while waited < max_wait_seconds:
+        busy, active_uuid = _is_nodeodm_busy(target)
+        if not busy:
+            if announced and reporter is not None:
+                reporter.log("[gpu-guard] NodeODM GPU is now idle; starting 3DGS pipeline.")
+            return waited
+        if not announced and reporter is not None:
+            msg = f"Waiting for active NodeODM GPU task ({active_uuid[:8] if active_uuid else 'running'}) to finish..."
+            reporter.log(f"[gpu-guard] {msg}")
+            reporter.update("queued", 2.0, msg)
+            announced = True
+        step = min(max(poll_interval, 0.1), max_wait_seconds - waited)
+        time.sleep(step)
+        waited += step
+    return waited
+
+
 @celery_app.task(name="worker.tasks.run_splat_pipeline", bind=True)
 def run_splat_pipeline(self, payload: dict[str, Any]) -> dict[str, Any]:
     task_id = payload["task_id"]
@@ -158,6 +229,9 @@ def run_splat_pipeline(self, payload: dict[str, Any]) -> dict[str, Any]:
     output_dir = task_dir / "outputs"
 
     try:
+        # Layer 2 GPU Guard: if someone started a job directly in WebODM UI (:8000), wait for GPU
+        _wait_for_nodeodm_idle(reporter)
+
         raw_dir.mkdir(parents=True, exist_ok=True)
         reporter.update("ingesting", 5.0, f"Loading {len(image_keys)} drone photos ({STORAGE_BACKEND})")
 

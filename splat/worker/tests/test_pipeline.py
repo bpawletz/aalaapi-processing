@@ -72,3 +72,40 @@ def test_ply_to_splat_conversion_roundtrip(tmp_path: Path):
     count = convert_ply_to_splat(ply_path, splat_path)
     assert count == n
     assert splat_path.stat().st_size == n * 32
+
+
+def test_layer2_nodeodm_gpu_guard(monkeypatch):
+    from worker import tasks
+
+    # 1. Standalone mode (unreachable URL) returns immediately without blocking
+    waited = tasks._wait_for_nodeodm_idle(None, nodeodm_url="http://127.0.0.1:1", poll_interval=0.1, max_wait_seconds=1.0)
+    assert waited == 0.0
+
+    # 2. Busy once, then idle on second check -> waits one poll interval and logs
+    calls = {"n": 0}
+    logs = []
+    updates = []
+
+    class DummyReporter:
+        def log(self, msg):
+            logs.append(msg)
+
+        def update(self, status, progress, stage_message=None, **kwargs):
+            updates.append((status, progress, stage_message))
+
+    def fake_busy(_url):
+        calls["n"] += 1
+        return (True, "task-odm-12345678") if calls["n"] == 1 else (False, None)
+
+    monkeypatch.setattr(tasks, "_is_nodeodm_busy", fake_busy)
+    waited2 = tasks._wait_for_nodeodm_idle(
+        DummyReporter(),
+        nodeodm_url="http://node-odx-1:3000",
+        poll_interval=0.1,
+        max_wait_seconds=2.0,
+    )
+    assert waited2 >= 0.1
+    assert calls["n"] == 2
+    assert any("Waiting for active NodeODM GPU task" in m for m in logs)
+    assert any(u[0] == "queued" for u in updates)
+

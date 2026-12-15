@@ -1,0 +1,95 @@
+# Cloud GPU Docker Compose Stack for Vast.ai / RunPod (Issue bpawletz/Aalaapi-Sky#363)
+# Pulls prebuilt GHCR images so cloud instances boot in ~30s without compiling COLMAP/gsplat.
+# Usage:
+#   SPLAT_API_KEY=your-secret docker compose -f cloud/docker-compose.cloud.yml up -d
+#   SPLAT_API_KEY=your-secret docker compose -f cloud/docker-compose.cloud.yml --profile nodeodm up -d
+
+services:
+  broker:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+
+  splat-api:
+    image: ghcr.io/bpawletz/aalaapi-splat-api:latest
+    restart: unless-stopped
+    ports:
+      - "${SPLAT_API_PORT:-8100}:8000"
+    environment:
+      API_KEY: ${SPLAT_API_KEY:?Set SPLAT_API_KEY before starting cloud stack}
+      WEBHOOK_SECRET: ${SPLAT_WEBHOOK_SECRET:-change-me-cloud-webhook}
+      DATABASE_URL: sqlite+aiosqlite:////data/splat.db
+      REDIS_URL: redis://broker:6379/1
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      LOCAL_STORAGE_DIR: /data/storage
+      VIEWER_BASE_URL: ${VIEWER_BASE_URL:-http://localhost:3100}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+      DEFAULT_VRAM_PROFILE: ${DEFAULT_VRAM_PROFILE:-high_16gb}
+      TRAINER_BACKEND: ${TRAINER_BACKEND:-gsplat}
+    volumes:
+      - splat_api_data:/data
+      - splat_storage:/data/storage
+    depends_on:
+      - broker
+
+  splat-web:
+    image: ghcr.io/bpawletz/aalaapi-splat-web:latest
+    restart: unless-stopped
+    ports:
+      - "${SPLAT_WEB_PORT:-3100}:80"
+    depends_on:
+      - splat-api
+
+  splat-worker:
+    image: ghcr.io/bpawletz/aalaapi-splat-worker:latest
+    restart: unless-stopped
+    environment:
+      API_KEY: ${SPLAT_API_KEY:?Set SPLAT_API_KEY before starting cloud stack}
+      API_BASE_URL: http://splat-api:8000
+      REDIS_URL: redis://broker:6379/1
+      STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+      LOCAL_STORAGE_DIR: /data/storage
+      TRAINER_BACKEND: ${TRAINER_BACKEND:-gsplat}
+      DEFAULT_VRAM_PROFILE: ${DEFAULT_VRAM_PROFILE:-high_16gb}
+      WAIT_FOR_NODEODM_URL: ${WAIT_FOR_NODEODM_URL:-http://nodeodm-gpu:3000}
+      IDLE_SHUTDOWN_MINUTES: ${IDLE_SHUTDOWN_MINUTES:-15}
+      VAST_API_KEY: ${VAST_API_KEY:-}
+      VAST_INSTANCE_ID: ${VAST_INSTANCE_ID:-}
+      RUNPOD_API_KEY: ${RUNPOD_API_KEY:-}
+      RUNPOD_POD_ID: ${RUNPOD_POD_ID:-}
+      IDLE_SHUTDOWN_CMD: ${IDLE_SHUTDOWN_CMD:-}
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    shm_size: "4gb"
+    volumes:
+      - splat_storage:/data/storage
+      - splat_torch_cache:/root/.cache/torch_extensions
+    depends_on:
+      - broker
+      - splat-api
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  nodeodm-gpu:
+    image: opendronemap/nodeodm:gpu
+    profiles: ["nodeodm"]
+    restart: unless-stopped
+    ports:
+      - "${NODEODM_PORT:-3000}:3000"
+    command: ["--token", "${NODEODM_TOKEN:-}"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  splat_api_data:
+  splat_storage:
+  splat_torch_cache:

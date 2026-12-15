@@ -1,0 +1,25 @@
+{
+  "name": "Aalaapi-Sky 3DGS Splat + NodeODM Cloud GPU (Vast.ai)",
+  "description": "Prebuilt CUDA 3D Gaussian Splatting (gsplat/COLMAP) + optional NodeODM GPU stack for Aalaapi-Sky Flight Diagnostics. Boots in ~30s using prebuilt GHCR images.",
+  "image": "ghcr.io/bpawletz/aalaapi-splat-worker:latest",
+  "tag": "latest",
+  "runtype": "ssh_direc ssh_proxy",
+  "disk_space_gb": 60,
+  "min_gpu_ram_gb": 16,
+  "exposed_ports": [
+    8100,
+    3100,
+    3000
+  ],
+  "env": {
+    "API_KEY": "REPLACE_WITH_STRONG_SECRET_KEY",
+    "STORAGE_BACKEND": "local",
+    "LOCAL_STORAGE_DIR": "/data/storage",
+    "DEFAULT_VRAM_PROFILE": "high_16gb",
+    "TRAINER_BACKEND": "gsplat",
+    "IDLE_SHUTDOWN_MINUTES": "15",
+    "VAST_API_KEY": ""
+  },
+  "compose_reference": "cloud/docker-compose.cloud.yml",
+  "docs_url": "https://github.com/bpawletz/Aalaapi-Sky/blob/main/docs/CLOUD_GPU_VASTAI_RUNPOD_GUIDE.md"
+}

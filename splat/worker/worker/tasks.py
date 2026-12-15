@@ -7,8 +7,11 @@ from typing import Any
 import boto3
 from botocore.client import Config
 from celery import Celery
+from celery.signals import task_postrun, task_prerun, worker_ready
 import httpx
 import redis
+
+from worker.idle_watchdog import IdleShutdownWatchdog
 
 from worker.pipeline.config import resolve_pipeline_config
 from worker.pipeline.export import export_all_assets
@@ -34,6 +37,23 @@ NODEODM_MAX_WAIT_SECONDS = float(os.getenv("NODEODM_MAX_WAIT_SECONDS", "7200"))
 celery_app = Celery("splat_worker", broker=REDIS_URL, backend=REDIS_URL)
 celery_app.conf.task_acks_late = True
 celery_app.conf.worker_prefetch_multiplier = 1
+
+idle_watchdog = IdleShutdownWatchdog()
+
+
+@worker_ready.connect
+def _start_idle_watchdog(**_kwargs) -> None:
+    idle_watchdog.start()
+
+
+@task_prerun.connect
+def _on_task_prerun(**_kwargs) -> None:
+    idle_watchdog.mark_task_started()
+
+
+@task_postrun.connect
+def _on_task_postrun(**_kwargs) -> None:
+    idle_watchdog.mark_task_finished()
 
 
 def _s3_client():

@@ -1,0 +1,20 @@
+{
+  "name": "Aalaapi-Sky 3DGS Splat + NodeODM Cloud GPU (RunPod)",
+  "imageName": "ghcr.io/bpawletz/aalaapi-splat-worker:latest",
+  "containerDiskInGb": 40,
+  "volumeInGb": 60,
+  "volumeMountPath": "/data",
+  "ports": "8100/http,3100/http,3000/http,22/tcp",
+  "startSsh": true,
+  "isPublic": false,
+  "env": [
+    { "key": "API_KEY", "value": "REPLACE_WITH_STRONG_SECRET_KEY" },
+    { "key": "STORAGE_BACKEND", "value": "local" },
+    { "key": "LOCAL_STORAGE_DIR", "value": "/data/storage" },
+    { "key": "DEFAULT_VRAM_PROFILE", "value": "high_16gb" },
+    { "key": "TRAINER_BACKEND", "value": "gsplat" },
+    { "key": "IDLE_SHUTDOWN_MINUTES", "value": "15" },
+    { "key": "RUNPOD_API_KEY", "value": "" }
+  ],
+  "readme": "Connect from Aalaapi-Sky -> Flight Diagnostics -> Cloud GPU -> RunPod -> enter your RunPod Pod ID and click Auto-Fill URLs to populate https://<podId>-{8100,3100,3000}.proxy.runpod.net."
+}
